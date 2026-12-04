@@ -296,11 +296,7 @@ app.post('/api/categories', upload.single('image'), async (req, res, next) => {
     }
     const [result] = await pool.query(
       'INSERT INTO categories (name, tagline, image) VALUES (?, ?, ?)',
-      [
-        String(req.body.name).trim(),
-        req.body.tagline ?? null,
-        uploadedImage,
-      ],
+      [String(req.body.name).trim(), req.body.tagline ?? null, uploadedImage],
     );
     imageSaved = true;
     const [rows] = await pool.query(
@@ -484,6 +480,7 @@ app.put(
   '/api/products/:id',
   upload.array('images', 10),
   async (req, res, next) => {
+    console.log(req.body);
     const newImages = getUploadedImages(req);
     let imagesSaved = false;
     try {
@@ -503,9 +500,9 @@ app.put(
       }
 
       const cur = existing[0];
-      const parsedCategoryId = parseCategoryId(req.body.category_id);
+      const parsedCategoryId = parseCategoryId(req.body.category);
       const categoryId =
-        req.body.category_id === undefined ?
+        req.body.category === undefined ?
           cur.category_id
         : parsedCategoryId.value;
       if (categoryId !== null && categoryId !== undefined) {
