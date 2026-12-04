@@ -13,17 +13,44 @@ USE shop;
 -- ALTER TABLE products MODIFY images JSON NOT NULL;
 -- ALTER TABLE products DROP COLUMN image_url;
 
+CREATE TABLE IF NOT EXISTS categories (
+  id      INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name    VARCHAR(150) NOT NULL,
+  tagline TEXT         NULL,
+  image   TEXT         NULL
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS products (
   id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   name        VARCHAR(150)  NOT NULL,
+  category_id INT UNSIGNED NULL,
   description TEXT          NULL,
   price       DECIMAL(10,2) NOT NULL,
   discount    DECIMAL(10,2) NULL,
   sizes       JSON          NULL,
   images      JSON          NOT NULL,
+  is_active   TINYINT(1)    NOT NULL DEFAULT 1,
   created_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  updated_at  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_products_category
+    FOREIGN KEY (category_id) REFERENCES categories (id)
+    ON DELETE SET NULL
+    ON UPDATE CASCADE
 ) ENGINE=InnoDB;
+
+-- For an existing products table, run this once after creating categories:
+-- ALTER TABLE products
+--   ADD COLUMN category_id INT UNSIGNED NULL,
+--   ADD CONSTRAINT fk_products_category
+--     FOREIGN KEY (category_id) REFERENCES categories (id)
+--     ON DELETE SET NULL
+--     ON UPDATE CASCADE;
+
+-- For an existing products table, change the default for new products:
+-- ALTER TABLE products MODIFY is_active TINYINT(1) NOT NULL DEFAULT 1;
+-- Existing rows with is_active = 0 remain hidden; reactivate only intended rows:
+-- SELECT id, name, is_active FROM products;
+-- UPDATE products SET is_active = 1 WHERE id = 2;
 
 CREATE TABLE IF NOT EXISTS orders (
   id               INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,

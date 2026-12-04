@@ -1,5 +1,5 @@
-@baseUrl = https://server.velaroqa.com
-@productId = 1
+@baseUrl = http://localhost:3000
+@productId = 4
 
 ### Create an order (requires an existing product_id)
 # @name createOrder
@@ -11,7 +11,7 @@ Content-Type: application/json
   "quantity": 2,
   "total_price": 200.00,
   "name": "Jane Doe",
-  "email": "maroufulislam.zishan@gmail.com",
+  "email": "merrileamber@euploading.com",
   "phone": "+1 555 0100",
   "delivery_address": "123 Main Street"
 }
@@ -52,6 +52,7 @@ Content-Type: application/json
 }
 
 ### 1. Create a Product (POST with multiple image uploads)
+# @name createProduct
 POST {{baseUrl}}/api/products
 Content-Type: multipart/form-data; boundary=MyBoundary
 
@@ -60,36 +61,40 @@ Content-Disposition: form-data; name="name"
 
 Classic shoes
 --MyBoundary
+Content-Disposition: form-data; name="category_id"
+
+2
+--MyBoundary
 Content-Disposition: form-data; name="price"
 
-29.99
+30.99
 --MyBoundary
 Content-Disposition: form-data; name="discount"
 
-10.00
+5.00
 --MyBoundary
 Content-Disposition: form-data; name="description"
 
-Comfortable and stylish athletic shoes.
+Comfortable and stylish lofar shoes.
 --MyBoundary
 Content-Disposition: form-data; name="sizes"
 
-[40, 42, 44]
+[42, 44]
 --MyBoundary
-Content-Disposition: form-data; name="images"; filename="shoes1.jpg"
+Content-Disposition: form-data; name="images"; filename="images (3).jpg"
 Content-Type: image/jpeg
 
-< ./shirt.jpg
+< ./images (3).jpg
 --MyBoundary
-Content-Disposition: form-data; name="images"; filename="shoes2.jpg"
+Content-Disposition: form-data; name="images"; filename="images (4).jpg"
 Content-Type: image/jpeg
 
-< ./shoes2.jpg
+< ./images (4).jpg
 --MyBoundary--
 
 
 ### 2. Get All Products (GET with Optional Filters)
-GET {{baseUrl}}/api/products/4
+GET {{baseUrl}}/api/products/{{createProduct.response.body.$.id}}
 
 ###
 GET {{baseUrl}}/api/products
@@ -107,3 +112,51 @@ Content-Disposition: form-data; name="discount"
 
 ###
 DELETE {{baseUrl}}/api/products/3
+
+
+### Create a category with an uploaded image
+# @name createCategory
+POST {{baseUrl}}/api/categories
+Content-Type: multipart/form-data; boundary=CategoryBoundary
+
+--CategoryBoundary
+Content-Disposition: form-data; name="name"
+
+Lofar
+--CategoryBoundary
+Content-Disposition: form-data; name="tagline"
+
+step easy
+--CategoryBoundary
+Content-Disposition: form-data; name="image"; filename="category.jpg"
+Content-Type: image/jpeg
+
+< ./images (4).jpg
+--CategoryBoundary--
+
+### List categories
+GET {{baseUrl}}/api/categories
+
+### Get the category created above
+GET {{baseUrl}}/api/categories/{{createCategory.response.body.$.id}}
+
+### Find products by the created category's name
+GET {{baseUrl}}/api/products?category={{createCategory.response.body.$.name}}
+
+### Update category details and replace its image
+PUT {{baseUrl}}/api/categories/{{createCategory.response.body.$.id}}
+Content-Type: multipart/form-data; boundary=UpdateCategoryBoundary
+
+--UpdateCategoryBoundary
+Content-Disposition: form-data; name="tagline"
+
+Updated Clog tagline
+--UpdateCategoryBoundary
+Content-Disposition: form-data; name="image"; filename="updated-category.jpg"
+Content-Type: image/jpeg
+
+< ./images (4).jpg
+--UpdateCategoryBoundary--
+
+### Delete the category (products in it will have category_id set to NULL)
+DELETE {{baseUrl}}/api/categories/{{createCategory.response.body.$.id}}

@@ -137,6 +137,46 @@ function validate(body, partial = false) {
       );
     else if (sizes.length === 0) errors.push('at least one size is required');
   }
+  if (body.category_id !== undefined) {
+    const categoryId = parseCategoryId(body.category_id);
+    if (categoryId.error) errors.push(categoryId.error);
+  }
+  return errors;
+}
+
+function parseCategoryId(value) {
+  if (value === undefined) return { value: undefined, error: null };
+  if (value === null || value === '') return { value: null, error: null };
+  if (typeof value !== 'string' && typeof value !== 'number')
+    return {
+      value: undefined,
+      error: 'category_id must be a positive integer or null',
+    };
+  const id = Number(value);
+  if (!Number.isSafeInteger(id) || id < 1)
+    return {
+      value: undefined,
+      error: 'category_id must be a positive integer or null',
+    };
+  return { value: id, error: null };
+}
+
+function validateCategory(body, partial = false) {
+  const errors = [];
+  if (!partial || body.name !== undefined) {
+    if (typeof body.name !== 'string' || !body.name.trim())
+      errors.push('name is required');
+    else if (body.name.trim().length > 150)
+      errors.push('name must be 150 characters or fewer');
+  }
+  for (const field of ['tagline']) {
+    if (
+      body[field] !== undefined &&
+      body[field] !== null &&
+      typeof body[field] !== 'string'
+    )
+      errors.push(`${field} must be a string or null`);
+  }
   return errors;
 }
 
@@ -205,26 +245,159 @@ function toProduct(row) {
   };
 }
 
+async function getProductById(id) {
+  const [rows] = await pool.query(
+    `SELECT products.*, categories.name AS category_name
+     FROM products
+     LEFT JOIN categories ON categories.id = products.category_id
+     WHERE products.id = ? AND products.is_active = 1`,
+    [id],
+  );
+  return rows[0];
+}
+
 // ---------- routes ----------
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 
-// List products (supports ?search= & ?size=42 & ?limit= & ?offset=)
+// Category CRUD
+app.get('/api/categories', async (req, res, next) => {
+  try {
+    const [rows] = await pool.query(
+      'SELECT id, name, tagline, image FROM categories ORDER BY id DESC',
+    );
+    res.json(rows);
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.get('/api/categories/:id', async (req, res, next) => {
+  try {
+    const [rows] = await pool.query(
+      'SELECT id, name, tagline, image FROM categories WHERE id = ?',
+      [req.params.id],
+    );
+    if (!rows.length)
+      return res.status(404).json({ error: 'Category not found' });
+    res.json(rows[0]);
+  } catch (e) {
+    next(e);
+  }
+});
+
+app.post('/api/categories', upload.single('image'), async (req, res, next) => {
+  const uploadedImage = req.file ? `/uploads/${req.file.filename}` : null;
+  let imageSaved = false;
+  try {
+    const errors = validateCategory(req.body);
+    if (errors.length) {
+      await deleteImage(uploadedImage);
+      return res.status(400).json({ errors });
+    }
+    const [result] = await pool.query(
+      'INSERT INTO categories (name, tagline, image) VALUES (?, ?, ?)',
+      [
+        String(req.body.name).trim(),
+        req.body.tagline ?? null,
+        uploadedImage,
+      ],
+    );
+    imageSaved = true;
+    const [rows] = await pool.query(
+      'SELECT id, name, tagline, image FROM categories WHERE id = ?',
+      [result.insertId],
+    );
+    res.status(201).json(rows[0]);
+  } catch (e) {
+    if (!imageSaved) await deleteImage(uploadedImage);
+    next(e);
+  }
+});
+
+app.put(
+  '/api/categories/:id',
+  upload.single('image'),
+  async (req, res, next) => {
+    const uploadedImage = req.file ? `/uploads/${req.file.filename}` : null;
+    let imageSaved = false;
+    try {
+      const errors = validateCategory(req.body, true);
+      if (errors.length) {
+        await deleteImage(uploadedImage);
+        return res.status(400).json({ errors });
+      }
+      const [existing] = await pool.query(
+        'SELECT id, name, tagline, image FROM categories WHERE id = ?',
+        [req.params.id],
+      );
+      if (!existing.length) {
+        await deleteImage(uploadedImage);
+        return res.status(404).json({ error: 'Category not found' });
+      }
+
+      const category = existing[0];
+      const image = uploadedImage ?? category.image;
+      await pool.query(
+        'UPDATE categories SET name = ?, tagline = ?, image = ? WHERE id = ?',
+        [
+          req.body.name !== undefined ? req.body.name.trim() : category.name,
+          req.body.tagline !== undefined ? req.body.tagline : category.tagline,
+          image,
+          req.params.id,
+        ],
+      );
+      imageSaved = true;
+      if (uploadedImage) await deleteImage(category.image);
+      const [rows] = await pool.query(
+        'SELECT id, name, tagline, image FROM categories WHERE id = ?',
+        [req.params.id],
+      );
+      res.json(rows[0]);
+    } catch (e) {
+      if (!imageSaved) await deleteImage(uploadedImage);
+      next(e);
+    }
+  },
+);
+
+app.delete('/api/categories/:id', async (req, res, next) => {
+  try {
+    const [result] = await pool.query('DELETE FROM categories WHERE id = ?', [
+      req.params.id,
+    ]);
+    if (!result.affectedRows)
+      return res.status(404).json({ error: 'Category not found' });
+    res.json({ deleted: true });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// List products (supports ?search=, ?category=<name>, ?size=42, ?limit=, & ?offset=)
 app.get('/api/products', async (req, res, next) => {
   try {
     const limit = Math.min(Number(req.query.limit) || 50, 100);
     const offset = Number(req.query.offset) || 0;
-    const where = ['is_active = 1'];
+    const where = ['products.is_active = 1'];
     const params = [];
     if (req.query.search) {
-      where.push('name LIKE ?');
+      where.push('products.name LIKE ?');
       params.push(`%${req.query.search}%`);
     }
+    if (req.query.category) {
+      where.push('categories.name = ?');
+      params.push(String(req.query.category));
+    }
     if (req.query.size) {
-      where.push('JSON_CONTAINS(sizes, JSON_QUOTE(?))');
+      where.push('JSON_CONTAINS(products.sizes, JSON_QUOTE(?))');
       params.push(String(req.query.size));
     }
     const [rows] = await pool.query(
-      `SELECT * FROM products ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ? OFFSET ?`,
+      `SELECT products.*, categories.name AS category_name
+       FROM products
+       LEFT JOIN categories ON categories.id = products.category_id
+       ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+       ORDER BY products.id DESC LIMIT ? OFFSET ?`,
       [...params, limit, offset],
     );
     res.json(rows.map(toProduct));
@@ -236,13 +409,9 @@ app.get('/api/products', async (req, res, next) => {
 // Get one product
 app.get('/api/products/:id', async (req, res, next) => {
   try {
-    const [rows] = await pool.query(
-      'SELECT * FROM products WHERE id = ? AND is_active = 1',
-      [req.params.id],
-    );
-    if (!rows.length)
-      return res.status(404).json({ error: 'Product not found' });
-    res.json(toProduct(rows[0]));
+    const row = await getProductById(req.params.id);
+    if (!row) return res.status(404).json({ error: 'Product not found' });
+    res.json(toProduct(row));
   } catch (e) {
     next(e);
   }
@@ -262,6 +431,17 @@ app.post(
         return res.status(400).json({ errors });
       }
       const { name, price } = req.body;
+      const categoryId = parseCategoryId(req.body.category_id).value ?? null;
+      if (categoryId !== null) {
+        const [categories] = await pool.query(
+          'SELECT id FROM categories WHERE id = ?',
+          [categoryId],
+        );
+        if (!categories.length) {
+          await deleteImages(newImages);
+          return res.status(400).json({ error: 'category_id does not exist' });
+        }
+      }
       const discount =
         (
           req.body.discount === undefined ||
@@ -273,7 +453,7 @@ app.post(
       const description = req.body.description || null;
       const sizes = parseSizes(req.body.sizes);
       const [result] = await pool.query(
-        'INSERT INTO products (name, description, price, discount, sizes, images) VALUES (?, ?, ?, ?, ?, ?)',
+        'INSERT INTO products (name, description, price, discount, sizes, images, category_id, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)',
         [
           String(name).trim(),
           description,
@@ -281,14 +461,16 @@ app.post(
           discount,
           JSON.stringify(sizes),
           JSON.stringify(newImages),
+          categoryId,
         ],
       );
       imagesSaved = true;
-      const [rows] = await pool.query(
-        'SELECT * FROM products WHERE id = ? AND is_active = 1',
-        [result.insertId],
-      );
-      res.status(201).json(toProduct(rows[0]));
+      const row = await getProductById(result.insertId);
+      if (!row)
+        return res
+          .status(500)
+          .json({ error: 'Product was created but could not be loaded' });
+      res.status(201).json(toProduct(row));
     } catch (e) {
       if (!imagesSaved) await deleteImages(newImages); // do not leave orphan files if the insert failed
       next(e);
@@ -321,6 +503,21 @@ app.put(
       }
 
       const cur = existing[0];
+      const parsedCategoryId = parseCategoryId(req.body.category_id);
+      const categoryId =
+        req.body.category_id === undefined ?
+          cur.category_id
+        : parsedCategoryId.value;
+      if (categoryId !== null && categoryId !== undefined) {
+        const [categories] = await pool.query(
+          'SELECT id FROM categories WHERE id = ?',
+          [categoryId],
+        );
+        if (!categories.length) {
+          await deleteImages(newImages);
+          return res.status(400).json({ error: 'category_id does not exist' });
+        }
+      }
       const oldImages = parseImageUrls(cur.images);
       let images = oldImages;
       if (newImages.length) images = newImages;
@@ -336,7 +533,7 @@ app.put(
         : req.body.discount;
 
       await pool.query(
-        'UPDATE products SET name=?, description=?, price=?, discount=?, sizes=?, images=? WHERE id=? AND is_active=1',
+        'UPDATE products SET name=?, description=?, price=?, discount=?, sizes=?, images=?, category_id=? WHERE id=? AND is_active=1',
         [
           req.body.name !== undefined ? String(req.body.name).trim() : cur.name,
           req.body.description !== undefined ?
@@ -346,6 +543,7 @@ app.put(
           discount,
           JSON.stringify(sizes),
           JSON.stringify(images),
+          categoryId,
           id,
         ],
       );
@@ -354,11 +552,8 @@ app.put(
       // DB updated successfully, now it is safe to remove the old files.
       if (images !== oldImages) await deleteImages(oldImages);
 
-      const [rows] = await pool.query(
-        'SELECT * FROM products WHERE id = ? AND is_active = 1',
-        [id],
-      );
-      res.json(toProduct(rows[0]));
+      const row = await getProductById(id);
+      res.json(toProduct(row));
     } catch (e) {
       if (!imagesSaved) await deleteImages(newImages);
       next(e);
